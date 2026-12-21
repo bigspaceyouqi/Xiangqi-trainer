@@ -63,7 +63,7 @@ li.good::before{content:"✓";color:var(--blue)}li.bad::before{content:"✗";col
 .card p.lb{margin:8px 0 0;font-weight:600;font-size:15px}
 </style></head><body>
 <header><h1>象棋老师<small>边下边学</small></h1>
-<p>你执红棋，与电脑对弈。每走一步，老师都会给这步棋打分，讲清楚哪里不好，并给出最佳着法和其他好的选择，说明理由。</p></header>
+<p>你执红棋，与电脑对弈。每走一步，老师都会给这步棋打分，讲清楚哪里不好，并给出最佳着法和其他好的选择，说明理由。想自己安静下完？关掉“每步都点评”，下完后老师会给你整盘复盘和思路建议。</p></header>
 <main>
 <section>
   <div id="status">轮到你走棋（红方）。</div>
@@ -78,7 +78,7 @@ li.good::before{content:"✓";color:var(--blue)}li.bad::before{content:"✗";col
     <button id="hint">提示</button>
     <button id="rev">本局总结</button>
     <select id="lvl" aria-label="电脑难度"><option value="1">简单</option><option value="2" selected>普通</option><option value="3">困难</option></select>
-    <label class="tg"><input type="checkbox" id="teach" checked> 每步都点评</label>
+    <label class="tg"><input type="checkbox" id="teach" checked> 每步都点评（关掉 = 安静下棋，下完看复盘）</label>
   </div>
 </section>
 <aside>
@@ -467,10 +467,117 @@ function showSummary(items,prev){
     h+='<h4>你悔过的棋</h4><p class="sc">这些失误你已经悔棋改正了，但值得记住：</p>';
     h+=ul(retracted.slice(-3).map(r=>({k:'bad',x:`${rd(r)}：先走了 ${MOVE_TXT(r.b,r.m)}（${grade(r.loss,false)[1]}），更好的是 ${MOVE_TXT(r.b,r.best)}。`})));
   }
-  h+='<h4>下一局要注意</h4>'+ul(summaryTips(items));
+  h+='<h4>下一局要注意（具体习惯）</h4>'+ul(summaryTips(items));
   addCard('g-sum',h);
+  addCard('g-sum',macro(items,prev));
+}
+
+// --- big-picture review: phases, turning point, style and way of thinking ---
+function macro(items,prev){
+  const n=items.length;
+  let h='<div class="gh"><b>宏观复盘</b><span>思路和方向上的建议</span></div>';
+  if(n<4)return h+'<p>这盘棋你只走了 '+n+' 步，太少了，看不出整体思路。多下几步（最好下完一整盘）再来看宏观复盘。</p>';
+  // 1) Replay the game, following each piece by where it started.
+  const b=startBoard(),id=b.map((p,i)=>p?i:-1),first={},openMoves={},kind={};
+  let redCap=0,blackCap=0,checksOnMe=0,crossedP=false,rookDeep=false,cannonMid=false;
+  hist.forEach((x,i)=>{
+    const f=x.m>>7,t=x.m&127,pid=id[f],p=b[f];
+    if(i%2===0){
+      kind[pid]=p;
+      if(first[pid]===undefined)first[pid]=i/2+1;
+      if(i<20)openMoves[pid]=(openMoves[pid]||0)+1;
+      if(x.cap)redCap+=VAL[Math.abs(x.cap)];
+    }else if(x.cap)blackCap+=VAL[Math.abs(x.cap)];
+    make(b,x.m);id[t]=pid;id[f]=-1;
+    if(i%2===0){const tr=t/9|0;if(p===P&&tr<=4)crossedP=true;if(p===R&&tr<=4)rookDeep=true;if(p===C&&t%9===4)cannonMid=true}
+    else if(inCheck(b,1))checksOnMe++;
+  });
+  const rd=r=>`第 ${r.ply/2+1} 回合`;
+  const rookOut=Math.min(first[81]??99,first[89]??99),horseOut=[first[82],first[88]].filter(x=>x!==undefined&&x<=6).length;
+  // 2) What kind of move was each one? attack / defence / quiet
+  let atkN=0,defN=0,quiet=0;
+  for(const r of items){
+    const ex=r.ex||(r.ex=explain(r.b,r.m,1,r.ply));
+    if(ex.some(x=>x.k==='good'&&/攻击|将军|吃掉|绝杀/.test(x.x)))atkN++;
+    else if(ex.some(x=>x.k==='good'&&/保护|撤出|解除/.test(x.x)))defN++;
+    else quiet++;
+  }
+  // 3) Phases: opening = first 10 rounds, endgame = few big pieces left
+  const big=bd=>bd.filter(p=>{const t=Math.abs(p);return t===R||t===H||t===C}).length;
+  const ph={open:[],mid:[],end:[]};
+  for(const r of items)ph[r.ply<20?'open':big(r.b)<=6?'end':'mid'].push(r);
+  const PN={open:'开局（前10回合）',mid:'中局',end:'残局（大子不多了）'};
+  h+='<h4>分阶段看</h4><ul>';
+  let worstPh=null,worstAvg=-1;
+  for(const k of['open','mid','end']){const a=ph[k];if(!a.length)continue;
+    const avg=a.reduce((s,r)=>s+Math.min(r.loss,1000),0)/a.length,bad=a.filter(r=>r.loss>150).length;
+    if(avg>worstAvg&&a.length>=2){worstAvg=avg;worstPh=k}
+    const v=avg<=40?['good','下得很稳，基本走在正确的方向上。']:avg<=120?['info','大方向还可以，但有些步不够精确。']:['bad','这一阶段问题比较多。'];
+    h+=`<li class="${v[0]}"><b>${PN[k]}</b>：走了 ${a.length} 步，${bad?bad+' 步明显失误，':''}${v[1]}</li>`}
+  h+='</ul>';
+  if(worstPh&&worstAvg>120){
+    const tip={open:'开局的目标不是吃子，而是“把子力摆好”：先出车、跳马、架炮，让每个子都能发挥作用，再考虑进攻。建议先背熟一两个开局（例如中炮对屏风马）的前五六步。',
+      mid:'中局是计划和计算最多的阶段。每一步先想清楚“我现在的计划是什么”，再算一算对方最凶的应着。别只看自己想走的，也要看对方想走的。',
+      end:'残局子少，每一步的价值都很大。要让帅（将）也参与战斗，兵卒变得很重要；能兑子就想想兑完之后谁更有利。'}[worstPh];
+    h+=`<p><b>最需要加强的是${PN[worstPh].replace(/（.*）/,'')}。</b>${tip}</p>`}
+  // 4) How the advantage moved during the game
+  const vs=items.map(r=>Math.max(-3000,Math.min(3000,r.v))),maxV=Math.max(...vs),minV=Math.min(...vs),fin=vs[vs.length-1];
+  const pw=v=>v>=3000?'红方已经形成杀棋':v<=-3000?'黑方已经形成杀棋':Math.abs(v)<50?'双方基本均势':`大约${v>=0?'多':'少'} ${(Math.abs(v)/100).toFixed(1)} 个兵`;
+  h+='<h4>局势走向</h4><ul>';
+  if(maxV>=200&&fin<=maxV-300)h+=`<li class="bad">你曾经领先（最多时${pw(maxV)}），后来优势丢掉了。<b>领先的时候思路要变</b>：先求稳，补好防守、多兑子简化局面，不要为了多吃一个子而冒险。</li>`;
+  if(minV<=-200&&fin>=minV+300)h+=`<li class="good">你曾经落后（最差时${pw(minV)}），后来追了回来，很顽强！落后时坚持找机会是对的。</li>`;
+  if(fin>=150&&!(maxV>=200&&fin<=maxV-300))h+=`<li class="good">目前（最后一步后）你占优势：${pw(fin)}。</li>`;
+  else if(fin<=-150&&!(minV<=-200&&fin>=minV+300))h+=`<li class="bad">最后一步后你处于劣势：${pw(fin)}。</li>`;
+  else if(Math.abs(fin)<150)h+='<li class="info">整体局面比较平衡，双方都没有拉开差距。</li>';
+  const diff=redCap-blackCap;
+  if(Math.abs(diff)>=100)h+=`<li class="${diff>0?'good':'bad'}">吃子账：你吃掉的子比黑方${diff>0?'多':'少'}，相差大约 ${(Math.abs(diff)/100).toFixed(1)} 个兵的价值。</li>`;
+  const bads=items.filter(r=>r.loss>150).sort((a,b)=>b.loss-a.loss),tp=bads.find(r=>r.bestV>-300)||bads[0];
+  if(tp)h+=`<li class="bad"><b>转折点：${rd(tp)}</b>，你走了 ${MOVE_TXT(tp.b,tp.m)}。走之前，正确应对可以让局面保持在“${pw(tp.bestV)}”；走完以后变成“${pw(tp.v)}”。这一步之前多想一下，结果可能完全不同。</li>`;
+  h+='</ul>';
+  // 5) Style and thinking advice
+  const think=[],good=[];
+  if(n>=6&&rookOut>6)think.push(rookOut===99?'<b>车一直没出来。</b>车是最强的子，不出车就等于少一个大子在战斗。开局前几步就要想办法让车走到通畅的线路上。':`<b>出车太晚</b>（第 ${rookOut} 回合才动车）。开局的顺序思路：跳马 → 出车 → 架炮，三五步内要让车动起来。`);
+  else if(rookOut<=4)good.push(`第 ${rookOut} 回合就出车了，开局节奏很好。`);
+  if(n>=6&&horseOut===0)think.push('<b>前六回合一匹马都没跳出来。</b>马要先跳出底线，才能保护中路、配合车炮。');
+  const rep=Object.entries(openMoves).filter(([pid,c])=>Math.abs(kind[pid])!==R&&c>=3).sort((a,b)=>b[1]-a[1])[0];
+  if(rep)think.push(`<b>开局一个子走了好几次</b>（${pn(kind[rep[0]])}在前十回合动了 ${rep[1]} 次）。开局时“一子多动”会浪费时间，应该让不同的子轮流出动，把整个阵型都发展起来。`);
+  if(defN>=3&&defN>atkN*2)think.push(`<b>整盘比较被动</b>：大部分步数在防守（防守 ${defN} 步，进攻 ${atkN} 步）。思路上要转变：每步不光想“怎么挡”，也想“我能不能一边防守一边威胁对方”。抢到主动权，对方就没空攻击你。`);
+  else if(atkN>=n*0.4){
+    const blunders=items.filter(r=>r.loss>150).length;
+    if(blunders>=2)think.push(`<b>进攻很积极，但有点冒进</b>：进攻步数多（${atkN} 步），失误也不少（${blunders} 步）。进攻之前先检查后方：我的子有没有没保护的？对方有没有反击的手段？`);
+    else good.push(`进攻意识很强（${atkN} 步带有攻击性），而且没有因此露出大破绽。`);
+  }
+  if(n>=8&&quiet>n*0.6)think.push(`<b>很多步没有明确目的</b>（${quiet} 步属于“平稳调整”）。每走一步前，先给自己定一个小计划，比如“让最不活跃的那个子动起来”“把车开到对方的弱点”“兵过河去配合进攻”。有计划的棋，步步都在为目标服务。`);
+  if(n>=15&&!crossedP)think.push('<b>兵一直没过河。</b>兵过河以后可以横走，力量大增。中局可以考虑挺兵过河，配合车马炮进攻。');
+  if(n>=12&&!rookDeep)think.push('<b>车始终没进入对方半场。</b>车的威力在于深入敌营、占据要道（比如对方的卒林线、底线）。');
+  else if(rookDeep)good.push('车冲进了对方半场，会利用最强的子施加压力。');
+  if(cannonMid)good.push('用过中炮，懂得用炮瞄准对方中路。');
+  if(checksOnMe>=3)think.push(`<b>你被将军了 ${checksOnMe} 次</b>，说明九宫防守比较薄弱。士、象要及时补好，别让帅前面空着；对方的车炮瞄准中路时要提前防范。`);
+  if(diff<=-300)think.push('<b>整盘丢子比较多。</b>先把“不丢子”做到，再谈进攻。走之前问一句：我这个子走过去，会不会被吃？');
+  if(!items.some(r=>r.loss>150))good.push('整盘没有明显的大失误，基本功扎实。');
+  if(good.length)h+='<h4>做得好的地方</h4>'+ul(good.map(x=>({k:'good',x})));
+  h+='<h4>思路上要改变的地方</h4>'+(think.length?ul(think.map(x=>({k:'bad',x}))):'<p>没有发现明显的思路问题。可以把难度调高一级，挑战更强的对手。</p>');
+  // 6) A thinking routine, with the steps this game needed most marked
+  // score how much this game needed each step; mark only the top two
+  const hangN=items.filter(r=>(r.ex||[]).some(x=>x.k==='bad')).length;
+  const missN=items.filter(r=>r.loss>50&&(r.b[r.best&127]<0||r.bestV>MATE-500)).length;
+  const steps=[
+    ['对方上一步想干什么？它威胁我哪个子、哪条线？',checksOnMe+(defN>atkN*2?2:0)],
+    ['我有没有将军、吃子、杀棋的机会？',missN*1.5],
+    ['我的子有没有危险、有没有没保护的？',hangN*1.5],
+    ['我的计划是什么？哪个子最不活跃，就先让它动起来。',(quiet>n*0.6?2:0)+(rookOut>6?2:0)+(rep?1:0)+(n>=6&&!horseOut?1:0)],
+    ['走之前最后检查：走完以后，对方最好的应着是什么？',bads.length]
+  ];
+  const top=steps.map((x,i)=>[x[1],i]).filter(x=>x[0]>=1).sort((a,b)=>b[0]-a[0]).slice(0,2).map(x=>x[1]);
+  steps.forEach((x,i)=>x[1]=top.includes(i));
+  h+='<h4>每步棋的思考顺序（建议养成习惯）</h4><ol style="margin:4px 0;padding-left:22px">'+steps.map(([t,hot])=>`<li>${t}${hot?' <b style="color:var(--red)">← 这盘最需要</b>':''}</li>`).join('')+'</ol>';
+  return h;
 }
 $('rev').onclick=review;
+$('teach').onchange=()=>{
+  if($('teach').checked)addCard('','<div class="gh"><b>每步点评已打开</b></div><p>从下一步开始，老师会给你的每一步打分讲解。</p>');
+  else addCard('g-sum','<div class="gh"><b>安静模式</b></div><p>老师现在不会点评每一步，你可以按自己的思路下完。对局结束时会自动出现<b>本局总结</b>和<b>宏观复盘</b>；下到一半也可以随时点“本局总结”。</p>');
+};
 
 function start(d){
   if(d&&Array.isArray(d.h)){for(const m of d.h){if(!legal(board,turn()).includes(m))break;play(m)}if(turn()!==1)takeBack();if(d.lv)$('lvl').value=d.lv;if(d.t===false)$('teach').checked=false}
