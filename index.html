@@ -56,6 +56,11 @@ li.good::before{content:"✓";color:var(--blue)}li.bad::before{content:"✗";col
 #moves{margin:0;padding-left:28px;columns:2 200px;font-size:15px}
 #moves li{break-inside:avoid}
 .note{font-size:13px;color:var(--mut);margin-top:10px}
+.card.g-sum{border-left-color:#7c4a1e}
+.tally{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
+.tally span{border-radius:999px;padding:2px 10px;font-size:14px;font-weight:600;border:1px solid var(--line)}
+.tally .t-best,.tally .t-good{color:var(--blue)}.tally .t-inacc{color:#a37400}.tally .t-mist{color:var(--ora)}.tally .t-blun{color:var(--red)}
+.card p.lb{margin:8px 0 0;font-weight:600;font-size:15px}
 </style></head><body>
 <header><h1>象棋老师<small>边下边学</small></h1>
 <p>你执红棋，与电脑对弈。每走一步，老师都会给这步棋打分，讲清楚哪里不好，并给出最佳着法和其他好的选择，说明理由。</p></header>
@@ -71,6 +76,7 @@ li.good::before{content:"✓";color:var(--blue)}li.bad::before{content:"✗";col
     <button id="newg" class="pri">新对局</button>
     <button id="undo">悔棋</button>
     <button id="hint">提示</button>
+    <button id="rev">本局总结</button>
     <select id="lvl" aria-label="电脑难度"><option value="1">简单</option><option value="2" selected>普通</option><option value="3">困难</option></select>
     <label class="tg"><input type="checkbox" id="teach" checked> 每步都点评</label>
   </div>
@@ -240,6 +246,8 @@ if(typeof module!=='undefined')module.exports={startBoard,legal,analyze,bestMove
 const $=id=>document.getElementById(id);
 const wrap=$('wrap'),ov=$('ov'),pcs=$('pcs'),cards=$('cards'),statusEl=$('status');
 let board=startBoard(),hist=[],sel=-1,selMoves=[],arrows=[],phase='user',pending=null;
+// After-game review: rev[ply] = teacher's analysis of your move at that ply; retracted = bad moves you took back.
+let rev={},retracted=[];
 const turn=()=>hist.length%2===0?1:-1;
 const X=i=>50+100*(i%9),Y=i=>90+100*(i/9|0);
 const MOVE_TXT=(b,m)=>{const n=notation(b,m);return `<span class="mv">${n.zh}</span>`};
@@ -268,20 +276,23 @@ function draw(){
   const ml=[];for(let i=0;i<hist.length;i+=2)ml.push(`<li><span class="mv">${hist[i].n.zh}</span>${hist[i+1]?` &nbsp; <span class="mv">${hist[i+1].n.zh}</span>`:''}</li>`);
   $('moves').innerHTML=ml.join('');
   const busy=phase==='think';
-  $('undo').disabled=busy||!hist.length;$('hint').disabled=phase!=='user';$('newg').disabled=busy;
+  $('undo').disabled=busy||!hist.length;$('hint').disabled=phase!=='user';$('newg').disabled=busy;$('rev').disabled=busy||phase==='review'||!hist.length;
 }
 function setStatus(t,busy){statusEl.textContent=t;statusEl.className=busy?'busy':''}
 function addCard(cls,html){const d=document.createElement('div');d.className='card '+cls;d.innerHTML=html;cards.prepend(d);while(cards.children.length>8)cards.lastChild.remove();return d}
 const ul=rs=>`<ul>${rs.map(r=>`<li class="${r.k}">${r.x}</li>`).join('')}</ul>`;
 
 function play(m){const n=notation(board,m),cap=make(board,m);hist.push({m,cap,n})}
-function takeBack(){const h=hist.pop();if(h){const b=board;b[h.m>>7]=b[h.m&127];b[h.m&127]=h.cap}}
+function takeBack(){const h=hist.pop();if(h){const b=board;b[h.m>>7]=b[h.m&127];b[h.m&127]=h.cap;
+  const r=rev[hist.length];if(r&&r.m===h.m&&r.loss>150)retracted.push(r);delete rev[hist.length]}}
+function moveInfo(b,m,list,ply){const mine=list.find(x=>x.m===m),best=list[0];
+  return{ply,b:b.slice(),m,best:best.m,bestV:best.v,v:mine.v,loss:Math.max(0,best.v-mine.v),isBest:m===best.m}}
 function checkEnd(){
   const s=turn();if(legal(board,s).length)return false;
   phase='over';const win=s<0;
   setStatus(win?'将死！你赢了！':'被将死了，黑方获胜。');
   addCard('g-end',`<div class="gh"><b>${win?'你赢了！':'对局结束'}</b></div><p>${win?'黑方已经无棋可走。下得漂亮！':'你已经无棋可走。可以点“悔棋”回去找更好的防守，或者开始新对局。'}</p>`);
-  draw();return true;
+  draw();setTimeout(review,300);return true;
 }
 
 wrap.addEventListener('click',e=>{
@@ -310,6 +321,7 @@ function userMove(m){
   setTimeout(()=>{
     const list=analyze(before,1,2),mine=list.find(x=>x.m===m),best=list[0];
     const loss=Math.max(0,best.v-mine.v),[cls,title,line]=grade(loss,m===best.m);
+    rev[moveNo]=moveInfo(before,m,list,moveNo);
     const after=before.slice();make(after,m);
     const reply=legal(after,-1).length?bestMove(after,-1,2):null;
     let h=`<div class="gh"><b>${title}</b><span>你走了 ${MOVE_TXT(before,m)}</span></div><p>${line}</p>${ul(explain(before,m,1,moveNo))}`;
@@ -370,11 +382,95 @@ $('undo').onclick=()=>{
 };
 $('newg').onclick=()=>{
   if(phase==='think')return;
-  board=startBoard();hist=[];sel=-1;selMoves=[];arrows=[];phase='user';pending=null;
+  board=startBoard();hist=[];sel=-1;selMoves=[];arrows=[];phase='user';pending=null;rev={};retracted=[];
   cards.querySelectorAll('.btns').forEach(b=>b.remove());
   addCard('','<div class="gh"><b>新对局</b></div><p>祝你好运！经典的开局有中炮（炮二平五），或者先跳马（马二进三）。</p>');
   setStatus('轮到你走棋（红方）。');draw();
 };
+
+// --- after-game review ---
+function review(){
+  if(phase==='think'||phase==='review')return;
+  const plies=[];for(let i=0;i<hist.length;i+=2)plies.push(i);
+  if(!plies.length){addCard('g-sum','<div class="gh"><b>本局总结</b></div><p>你还没有走棋，走几步之后再来看总结吧。</p>');return}
+  const prev=phase,prevTxt=statusEl.textContent,boards=[],b=startBoard();
+  for(const h of hist){boards.push(b.slice());make(b,h.m)}
+  const todo=plies.filter(i=>!rev[i]||rev[i].m!==hist[i].m);
+  phase='think';draw();let k=0;
+  const step=()=>{
+    if(k<todo.length){const i=todo[k++];setStatus(`老师正在复盘这一局…（${k}/${todo.length}）`,true);
+      rev[i]=moveInfo(boards[i],hist[i].m,analyze(boards[i],1,2),i);setTimeout(step,0);return}
+    showSummary(plies.map(i=>rev[i]),prev);
+    phase=prev;setStatus(prev==='over'?prevTxt:'总结在右边（手机上在下方）。可以继续下棋。');draw();
+  };
+  setStatus('老师正在复盘这一局…',true);setTimeout(step,30);
+}
+function summaryTips(items){
+  const c={hang:0,unprot:0,missCap:0,missMate:0,king:0,edge:0},t=[];
+  for(const r of items){
+    const ex=explain(r.b,r.m,1,r.ply),has=s=>ex.some(x=>x.x.includes(s));
+    if(r.loss>50){
+      if(has('走完后这个'))c.hang++;
+      if(has('失去保护'))c.unprot++;
+      if(r.b[r.best&127]<0&&!r.b[r.m&127])c.missCap++;
+      if(r.bestV>MATE-500&&r.v<=MATE-500)c.missMate++;
+    }
+    if(has('没有必要地移动将帅'))c.king++;
+    if(has('马走边'))c.edge++;
+  }
+  if(c.missMate)t.push({k:'bad',x:`错过了 ${c.missMate} 次杀棋机会。每步先看看：有没有能将军的着法？算一算能不能将死。`});
+  if(c.hang)t.push({k:'bad',x:`有 ${c.hang} 次把子走到了会被吃掉的位置。走之前先问自己：走过去以后，对方哪个子能吃它？有没有子保护它？`});
+  if(c.unprot)t.push({k:'bad',x:`有 ${c.unprot} 次一挪开某个子，就让别的子失去了保护。动一个子之前，先看看它原本在保护谁。`});
+  if(c.missCap)t.push({k:'bad',x:`有 ${c.missCap} 次漏掉了可以吃的子。每步先扫一眼：对方有没有没保护的子可以白吃？`});
+  if(c.king)t.push({k:'info',x:`没有被将军时，移动了 ${c.king} 次帅。帅尽量留在九宫中间，别浪费步数。`});
+  if(c.edge>1)t.push({k:'info',x:`马跳到边线 ${c.edge} 次。马在中间控制的点更多（“马走边，必遭难”）。`});
+  const early=items.slice(0,10);
+  if(early.length>=10&&!early.some(r=>Math.abs(r.b[r.m>>7])===R))t.push({k:'info',x:'前十步一次车都没动。车是最强的子，开局要尽早把车开出来（“三步不出车，必定要输棋”）。'});
+  if(!t.length)t.push({k:'good',x:'没有发现反复出现的问题，保持这个节奏！可以试试更高的难度。'});
+  return t;
+}
+function showSummary(items,prev){
+  const order=[['g-best','最佳'],['g-good','好棋'],['g-inacc','欠佳'],['g-mist','失误'],['g-blun','大错']],cnt={};
+  for(const r of items){const g=grade(r.loss,r.isBest)[0];cnt[g]=(cnt[g]||0)+1}
+  const n=items.length,okN=(cnt['g-best']||0)+(cnt['g-good']||0),badN=(cnt['g-mist']||0)+(cnt['g-blun']||0);
+  const res=prev==='over'?(turn()<0?'你赢了':'黑方获胜'):`对局进行中，第 ${Math.ceil(hist.length/2)} 回合`;
+  const rd=r=>`第 ${r.ply/2+1} 回合`,pawns=v=>v>=MATE/2?'可以避免输棋或直接取胜':'大约好 '+(v/100).toFixed(1)+' 个兵';
+  let h=`<div class="gh"><b>本局总结</b><span>${res} · 你走了 ${n} 步</span></div>`;
+  h+=`<div class="tally">${order.map(([g,t])=>`<span class="t-${g.slice(2)}">${t} ${cnt[g]||0}</span>`).join('')}</div>`;
+  const pct=Math.round(okN/n*100);
+  let overall=`${pct}% 的着法是最佳或好棋。`;
+  if(!badN)overall+='整盘没有明显的失误，下得很稳！';
+  else{const sec=items.filter(r=>r.loss>150),op=sec.filter(r=>r.ply<20).length,mid=sec.length-op;
+    overall+=`有 ${badN} 步失误或大错，`+(op>mid?'主要出在开局阶段（前十回合）。':op===0?'主要出在中局以后。':'开局和中局都有。')}
+  h+=`<p>${overall}</p>`;
+  const key=items.filter(r=>r.loss>50).sort((a,b)=>b.loss-a.loss).slice(0,4);
+  if(key.length){
+    h+='<h4>最需要改进的几步</h4>';
+    for(const r of key){
+      const after=r.b.slice();make(after,r.m);
+      const mine=explain(r.b,r.m,1,r.ply).filter(x=>x.k==='bad');
+      const rep=legal(after,-1).length?bestMove(after,-1,2):null;
+      const why=[...mine];
+      if(rep){const rr=explain(after,rep.m,-1,r.ply+1).filter(x=>x.k==='good');
+        why.push({k:'bad',x:`黑方可以应 ${MOVE_TXT(after,rep.m)}`+(rr.length?'：'+rr.map(x=>x.x.replace(/[。！]$/,'')).join('；')+'。':'，局面变得对你不利。')})}
+      if(r.v<-(MATE-500))why.push({k:'bad',x:'这步棋让黑方有了杀棋。'});
+      if(!why.length)why.push({k:'info',x:'这步没有直接丢子，但浪费了时间，让黑方的局面更舒服。'});
+      const bx=explain(r.b,r.best,1,r.ply),good=bx.filter(x=>x.k!=='bad');
+      if(bx.some(x=>x.k==='bad'))good.push({k:'info',x:r.loss>=MATE/2?'虽然要付出一点代价，但能挡住黑方的杀棋。':'虽然有一点代价，但整体比你的着法划算得多。'});
+      else if(!good.length)good.push({k:'info',x:'能稳住局面，不给黑方机会。'});
+      h+=`<div class="alt"><div><b>${rd(r)}</b> · ${grade(r.loss,false)[1]} · 你走了 ${MOVE_TXT(r.b,r.m)}</div>`+
+        `<p class="lb">问题在哪里</p>${ul(why)}`+
+        `<p class="lb">更好的着法：${MOVE_TXT(r.b,r.best)} <span class="d">${pawns(r.loss)}</span></p>${ul(good)}</div>`;
+    }
+  }
+  if(retracted.length){
+    h+='<h4>你悔过的棋</h4><p class="sc">这些失误你已经悔棋改正了，但值得记住：</p>';
+    h+=ul(retracted.slice(-3).map(r=>({k:'bad',x:`${rd(r)}：先走了 ${MOVE_TXT(r.b,r.m)}（${grade(r.loss,false)[1]}），更好的是 ${MOVE_TXT(r.b,r.best)}。`})));
+  }
+  h+='<h4>下一局要注意</h4>'+ul(summaryTips(items));
+  addCard('g-sum',h);
+}
+$('rev').onclick=review;
 
 function start(d){
   if(d&&Array.isArray(d.h)){for(const m of d.h){if(!legal(board,turn()).includes(m))break;play(m)}if(turn()!==1)takeBack();if(d.lv)$('lvl').value=d.lv;if(d.t===false)$('teach').checked=false}
