@@ -234,7 +234,7 @@ function pickMove(b,plan,lv,ply){
   const depth=lv===1?2:lv===2?3:4,early=ply<24;
   // a famous first move may cost a pawn on paper; later moves must be sound
   const bookM=ply<16&&!inCheck(b,-1)?plan.mv.find(m=>b[m>>7]<0&&legal(b,-1).includes(m)):undefined;
-  const slack=lv===1?90:early?25:12,wide=bookM===undefined?slack:Math.max(slack,ply===1?140:55);
+  const slack=lv===1?90:early?8:5,wide=bookM===undefined?slack:Math.max(slack,ply===1?140:55);
   const l=nearBest(b,-1,depth,wide),top=l[0].v;
   if(Math.abs(top)>MATE-500)return l[0].m;
   // stick to the plan unless something clearly better (e.g. winning a piece) is available
