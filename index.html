@@ -187,6 +187,64 @@ function bestMove(b0,s,depth){
   return best;
 }
 
+// Every legal move scoring within `margin` of the best (exact scores), best first.
+function nearBest(b0,s,depth,margin){
+  const b=b0.slice(),out=[];let top=-INF;
+  for(const m of order(b,legal(b,s))){const cap=make(b,m),al=top===-INF?-INF:top-margin-1;
+    const v=-negamax(b,-s,depth-1,-INF,-al,1);unmake(b,m,cap);
+    if(v>al||!out.length)out.push({m,v});if(v>top)top=v}
+  return out.filter(x=>x.v>=top-margin).sort((x,y)=>y.v-x.v);
+}
+// --- black's opening repertoire: one system is drawn per game ---
+// Moves are [from,to], written for red's right-hand cannon; mirrored when red uses the other side.
+// key = how many moves must be on the board before the name is announced.
+const BOOK={
+  cannon:[
+    {n:'屏风马',d:'两个马一左一右跳出来，像屏风一样护住中间的卒，稳扎稳打。',key:2,mv:[[7,24],[1,20],[8,7],[33,42],[2,22],[3,13]]},
+    {n:'反宫马',d:'两个马中间夹着一个士角炮，防守里藏着反击。',key:3,mv:[[1,20],[25,23],[7,24],[8,7],[6,22],[5,13]]},
+    {n:'顺炮',d:'你架中炮，我也用同一边的炮架中炮，双方对攻，非常激烈。',key:1,mv:[[25,22],[7,24],[8,17],[1,20],[0,1]]},
+    {n:'列炮',d:'你架中炮，我用另一边的炮架中炮，两边各攻一侧，变化很复杂。',key:1,mv:[[19,22],[1,20],[7,24],[0,1],[8,7]]},
+    {n:'单提马',d:'一个马跳正位，另一个马跳到边上，让车快点出动。',key:2,mv:[[1,20],[7,26],[8,7],[2,22],[3,13]]},
+    {n:'三步虎',d:'跳马、平炮到边线、出车，三步就把车开出来，出子很快。',key:3,mv:[[7,24],[25,26],[8,7],[1,20],[29,38]]},
+    {n:'左炮封车',d:'把炮推过河，压住你的车，不让它顺利出动。',key:3,mv:[[7,24],[8,7],[25,61],[1,20],[33,42]]}],
+  other:[
+    {n:'中炮',d:'把炮架到正中间，直接瞄准你的帅，主动进攻。',key:1,mv:[[25,22],[7,24],[8,7],[1,20],[0,1]]},
+    {n:'飞象局',d:'先飞象巩固中间，慢慢布阵，后发制人。',key:1,mv:[[6,22],[7,24],[1,20],[0,1],[29,38],[5,13]]},
+    {n:'进卒局',d:'先挺一步卒，给马让路，同时试探你的想法。',key:1,mv:[[33,42],[7,24],[1,20],[2,22],[0,1]]},
+    {n:'起马局',d:'先跳马，灵活应变，看你怎么走再决定。',key:1,mv:[[7,24],[33,42],[1,20],[8,7],[2,22]]},
+    {n:'士角炮',d:'把炮平到士的上方，子力配合紧密，稳中带攻。',key:1,mv:[[19,21],[1,20],[0,1],[7,24],[6,22]]},
+    {n:'过宫炮',d:'把炮横穿九宫到另一侧，集中兵力在一边。',key:1,mv:[[19,23],[1,20],[0,1],[7,26],[2,22]]}]
+};
+const STYLES=[
+  {n:'进攻型',w:(b,m)=>{const t=m&127;return (t/9|0)>((m>>7)/9|0)?6:0}},
+  {n:'稳健型',w:(b,m)=>{const p=-b[m>>7];return p===A||p===E?8:p===H?5:0}},
+  {n:'灵活型',w:(b,m)=>{const p=-b[m>>7];return p===R||p===C?7:0}}
+];
+const mir=i=>(i/9|0)*9+8-i%9;
+function newPlan(b,recent){
+  const left=b[64]!==C&&b[67]===C,cn=b[67]===C&&(b[64]!==C||b[70]!==C);
+  const set=cn?BOOK.cannon:BOOK.other;
+  let pool=set.filter(x=>!recent.includes(x.n));if(!pool.length)pool=set;
+  const o=pool[Math.random()*pool.length|0],flip=cn?left:Math.random()<.5;
+  return{name:o.n,desc:o.d,key:o.key,told:false,style:STYLES[Math.random()*STYLES.length|0],
+    mv:o.mv.map(([f,t])=>flip?mir(f)<<7|mir(t):f<<7|t)};
+}
+// Black's move: follow the drawn opening while it is sound, then choose among near-equal moves.
+function pickMove(b,plan,lv,ply){
+  const depth=lv===1?2:lv===2?3:4,early=ply<24;
+  // a famous first move may cost a pawn on paper; later moves must be sound
+  const bookM=ply<16&&!inCheck(b,-1)?plan.mv.find(m=>b[m>>7]<0&&legal(b,-1).includes(m)):undefined;
+  const slack=lv===1?90:early?25:12,wide=bookM===undefined?slack:Math.max(slack,ply===1?140:55);
+  const l=nearBest(b,-1,depth,wide),top=l[0].v;
+  if(Math.abs(top)>MATE-500)return l[0].m;
+  // stick to the plan unless something clearly better (e.g. winning a piece) is available
+  if(bookM!==undefined&&l.some(x=>x.m===bookM))return bookM;
+  const ok=l.filter(x=>x.v>=top-slack).map(x=>({m:x.m,k:Math.exp((x.v-top+plan.style.w(b,x.m))/(lv===1?60:12))}));
+  let r=Math.random()*ok.reduce((a,x)=>a+x.k,0);
+  for(const x of ok){r-=x.k;if(r<=0)return x.m}
+  return ok[0].m;
+}
+
 // --- explanations ---
 function atk(b,sq,side){const sv=b[sq];b[sq]=-side*P;const r=gen(b,side,true).filter(m=>(m&127)===sq).map(m=>m>>7);b[sq]=sv;return r}
 const AV=t=>t===K?5000:VAL[t];
@@ -240,7 +298,7 @@ function notation(b,m){
   else{const fwd=s>0?tr<fr:tr>fr;act=fwd?'进':'退';ea=fwd?'+':'-';n=(pt===H||pt===A||pt===E)?file(tc):Math.abs(tr-fr)}
   return{zh:head+act+num(n),en:eh+ea+n};
 }
-if(typeof module!=='undefined')module.exports={startBoard,legal,analyze,bestMove,explain,notation,make,inCheck,evalB};
+if(typeof module!=='undefined')module.exports={startBoard,legal,analyze,bestMove,explain,notation,make,inCheck,evalB,nearBest,newPlan,pickMove,BOOK};
 
 {
 const $=id=>document.getElementById(id);
@@ -248,6 +306,11 @@ const wrap=$('wrap'),ov=$('ov'),pcs=$('pcs'),cards=$('cards'),statusEl=$('status
 let board=startBoard(),hist=[],sel=-1,selMoves=[],arrows=[],phase='user',pending=null;
 // After-game review: rev[ply] = teacher's analysis of your move at that ply; retracted = bad moves you took back.
 let rev={},retracted=[];
+// The computer's opening for this game; the last few are remembered so that games differ.
+let plan=null,recent=[];
+try{const x=JSON.parse(localStorage.getItem('xq-recent'));if(Array.isArray(x))recent=x}catch(e){}
+function drawPlan(){plan=newPlan(board,recent);recent=[plan.name,...recent.filter(n=>n!==plan.name)].slice(0,4);try{localStorage.setItem('xq-recent',JSON.stringify(recent))}catch(e){}}
+const RED_TIPS=['中炮（炮二平五）：把炮架到中间，直接瞄准对方的将','起马（马二进三）：先跳马，稳健灵活','飞相（相三进五）：先巩固中间，再慢慢进攻','仙人指路（兵七进一）：挺兵给马让路，试探对方','过宫炮（炮二平六）：把炮调到另一边，集中兵力','士角炮（炮二平四）：炮放在仕的上方，攻守兼备'];
 const turn=()=>hist.length%2===0?1:-1;
 const X=i=>50+100*(i%9),Y=i=>90+100*(i/9|0);
 const MOVE_TXT=(b,m)=>{const n=notation(b,m);return `<span class="mv">${n.zh}</span>`};
@@ -354,12 +417,15 @@ function userMove(m){
 function computerTurn(){
   phase='think';setStatus('电脑正在思考…',true);draw();
   setTimeout(()=>{
-    const lv=+$('lvl').value,before=board.slice(),moveNo=hist.length;let m;
-    if(lv===1){const l=analyze(board,-1,1),ok=l.filter(x=>x.v>=l[0].v-90);m=ok[Math.random()*ok.length|0].m}
-    else m=bestMove(board,-1,lv===2?3:4).m;
+    const lv=+$('lvl').value,before=board.slice(),moveNo=hist.length;
+    if(!plan||moveNo===1)drawPlan();
+    const m=pickMove(board,plan,lv,moveNo);
     play(m);arrows=[];
     const rs=explain(before,m,-1,moveNo);
-    addCard('g-cpu',`<div class="gh"><b>黑方走了</b><span>${MOVE_TXT(before,m)}</span></div><p>电脑为什么这样走：</p>${ul(rs)}${inCheck(board,1)?'<p><b>你被将军了——快保护你的帅！</b></p>':''}`);
+    let op='';
+    if(!plan.told&&moveNo<16){const done=hist.filter((h,i)=>i%2&&plan.mv.slice(0,plan.key).includes(h.m)).length;
+      if(done===plan.key){plan.told=true;op=`<p><b>黑方这盘用的布局：${plan.name}。</b>${plan.desc}</p>`}}
+    addCard('g-cpu',`<div class="gh"><b>黑方走了</b><span>${MOVE_TXT(before,m)}</span></div>${op}<p>电脑为什么这样走：</p>${ul(rs)}${inCheck(board,1)?'<p><b>你被将军了——快保护你的帅！</b></p>':''}`);
     if(checkEnd())return;
     phase='user';setStatus(inCheck(board,1)?'你被将军了！轮到你走棋（红方）。':'轮到你走棋（红方）。');draw();
   },40);
@@ -382,9 +448,9 @@ $('undo').onclick=()=>{
 };
 $('newg').onclick=()=>{
   if(phase==='think')return;
-  board=startBoard();hist=[];sel=-1;selMoves=[];arrows=[];phase='user';pending=null;rev={};retracted=[];
+  board=startBoard();hist=[];sel=-1;selMoves=[];arrows=[];phase='user';pending=null;rev={};retracted=[];plan=null;
   cards.querySelectorAll('.btns').forEach(b=>b.remove());
-  addCard('','<div class="gh"><b>新对局</b></div><p>祝你好运！经典的开局有中炮（炮二平五），或者先跳马（马二进三）。</p>');
+  addCard('',`<div class="gh"><b>新对局</b></div><p>祝你好运！这盘电脑会换一种布局。你也可以试试${RED_TIPS[Math.random()*RED_TIPS.length|0]}。</p>`);
   setStatus('轮到你走棋（红方）。');draw();
 };
 
